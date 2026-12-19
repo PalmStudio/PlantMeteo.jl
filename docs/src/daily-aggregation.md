@@ -91,3 +91,33 @@ Use [`to_daily`](@ref) when:
 - standard daily summaries are enough
 
 Use [Weather Sampling](weather-sampling.md) instead when you need rolling windows, calendar windows other than simple daily reduction, custom reducers, or cached repeated queries during simulation.
+
+## Keep irradiance and energy separate
+
+Use `radiation_mode=:both` to keep two columns for each radiation band.
+For shortwave radiation, `Ri_SW_f` is the duration-weighted mean irradiance
+in W m⁻² and `Ri_SW_q` is the energy received over the day in MJ m⁻².
+A 24-hour mean of 100 W m⁻² corresponds to 8.64 MJ m⁻².
+
+```@example daily
+separate = to_daily(hourly; radiation_mode=:both)
+@assert separate[1].Ri_SW_q ≈ separate[1].Ri_SW_f * 86400 / 1e6
+@assert separate[1].Ri_SW_q ≈ daily[1].Ri_SW_f
+(; mean_W_m2=separate[1].Ri_SW_f, energy_MJ_m2=separate[1].Ri_SW_q)
+```
+
+| Mode | `Ri_*_f` | `Ri_*_q` |
+|---|---|---|
+| `:both` | Mean irradiance | Integrated energy |
+| `:flux_mean` | Mean irradiance | Omitted |
+| `:energy_sum` | Integrated energy | Omitted |
+
+For compatibility, `to_daily` defaults to `:energy_sum`. The weather sampler
+defaults to `:both`. Check the expected quantity before passing a daily column
+to a model. Both conventions refer to energy per square metre of ground.
+
+When timestamps are irregular, specify the duration of each row on import.
+If only timestamps are supplied, PlantMeteo uses the gap since the preceding
+timestamp and repeats the first observed gap for the first row. For timestamps
+at the **start** of each interval, provide the forward intervals and the final
+duration explicitly.

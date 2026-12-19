@@ -2,6 +2,18 @@
 
 This file records the notable user-facing changes in PlantMeteo.
 
+## Unreleased
+
+- Correct `RadiationEnergy` for direct calls with time periods. Earlier versions
+  scaled those results by a factor of one million. Numeric seconds already
+  used the correct conversion.
+- Keep the time of day when parsing string timestamps with a clock format.
+- Account for compound durations from imported weather when sampling windows.
+  These durations previously fell back to one second. Recompute affected
+  summaries. Invalid supplied durations now raise an error.
+- Add `to_daily(weather; radiation_mode=:both)` to return separate irradiance
+  and energy columns. The default retains the historical daily energy columns.
+
 ## [0.9.0]
 
 PlantMeteo 0.9.0 makes weather-data boundaries explicit. Imported values are
