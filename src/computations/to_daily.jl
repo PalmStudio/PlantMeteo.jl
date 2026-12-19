@@ -1,5 +1,5 @@
 """
-    to_daily(weather, args...)
+    to_daily(weather, args...; radiation_mode=:energy_sum)
 
 Aggregate sub-daily weather to one row per civil day.
 
@@ -8,12 +8,17 @@ daily weather table. The function applies sensible defaults for common variables
 state-like variables, sums precipitation, computes `Tmin` and `Tmax`, and integrates radiation
 fluxes over the day.
 
+With `radiation_mode=:both`, `Ri_*_f` holds the duration-weighted mean irradiance
+in W m⁻² and `Ri_*_q` holds the integral in MJ m⁻² over the day. Use
+`:flux_mean` to keep just the mean. The historical default `:energy_sum`
+keeps the integral in `Ri_*_f` for existing daily workflows.
+
 User-supplied transformations can add new daily variables or override those defaults.
 
 # Example
 
 ```julia
-using PlantMeteo, Dates
+using PlantMeteo, Dates, Statistics
 
 hourly = Weather([
     Atmosphere(date=DateTime(2025, 7, 1, h), duration=Hour(1), T=18.0 + h, Wind=1.0, Rh=0.60, P=101.3)
@@ -23,16 +28,16 @@ hourly = Weather([
 daily = to_daily(hourly, :T => mean => :Tmean)
 ```
 """
-function to_daily(df, args...)
+function to_daily(df, args...; radiation_mode=:energy_sum)
     Tables.istable(df) || throw(ArgumentError("`df` must implement the Tables.jl interface."))
     cols = Tables.columntable(df)
 
     @assert hasproperty(cols, :date) "The TimeStepTable must have a `date` column."
 
-    # Check that the durations in a day sum up to 24h (86400ms):
+    # Check that the durations in a day sum up to 24h (86400 seconds):
     check_day_complete(cols)
 
-    def_trans = default_transformation(cols)
+    def_trans = default_transformation(cols; radiation_mode)
     def_trans_names = new_names(def_trans)
     user_trans_names = new_names(args)
 
@@ -144,7 +149,7 @@ function new_names(args)
 end
 
 """
-    default_transformation(df)
+    default_transformation(df; radiation_mode=:energy_sum)
 
 Return the default transformations to apply to the `df` `DataFrame` 
 for the `to_daily` function. If the variable is not available, the transformation is not applied.
@@ -163,7 +168,7 @@ all averaged
 - `[:Ri_SW_f, :duration] => ((x, y) -> sum(x .* Dates.toms.(y)) * 1.0e-9) => :Ri_SW_f`: the irradiance is integrated, so its unit changes from W m⁻² to MJ m⁻² d⁻¹
 - All other irradiance variables are also integrated (see the code for details)
 """
-function default_transformation(df)
+function default_transformation(df; radiation_mode=:energy_sum)
     trans = Pair[]
 
     # The date is only a Date now (and not a DateTime):
@@ -184,25 +189,27 @@ function default_transformation(df)
 
     add_transformations!(df, trans, to_average, Statistics.mean; error_missing=false)
 
-    # Note: e.g. Ri_SW_f becomes the radiation in MJ/m²/day (instead of W/m²):
-    to_transform = (
-        [:Ri_SW_f, :duration] => :Ri_SW_f,
-        [:Ri_PAR_f, :duration] => :Ri_PAR_f,
-        [:Ri_NIR_f, :duration] => :Ri_NIR_f,
-        [:Ri_TIR_f, :duration] => :Ri_TIR_f,
-        [:Ri_custom_f, :duration] => :Ri_custom_f,
-    )
-
-    add_transformations!(
-        df,
-        trans,
-        to_transform,
-        ((x, y) -> sum(x .* Dates.toms.(y)) * 1.0e-9);
-        error_missing=false
-    )
+    radiation_mode in (:energy_sum, :flux_mean, :both) || throw(ArgumentError(
+        "Choose radiation_mode=:energy_sum, :flux_mean or :both."
+    ))
+    for flux in _default_radiation_flux_vars()
+        hasproperty(df, flux) || continue
+        source = [flux, :duration]
+        if radiation_mode != :energy_sum
+            push!(trans, source => _daily_mean_flux => flux)
+        end
+        if radiation_mode != :flux_mean
+            quantity = radiation_mode == :both ? Symbol(replace(String(flux), "_f" => "_q")) : flux
+            push!(trans, source => _daily_radiation_energy => quantity)
+        end
+    end
 
     return trans
 end
+
+# Preserve the operation order of the historical daily energy calculation.
+_daily_radiation_energy(values, durations) = sum(values .* Dates.toms.(durations)) * 1.0e-9
+_daily_mean_flux(values, durations) = MeanWeighted()(values, duration_seconds.(durations))
 
 """
     sum_duration(x::T) where {T<:AbstractVector{<:Dates.Period}}
