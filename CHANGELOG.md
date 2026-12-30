@@ -2,17 +2,58 @@
 
 This file records the notable user-facing changes in PlantMeteo.
 
-## Unreleased
+## [0.9.2]
 
-- Correct `RadiationEnergy` for direct calls with time periods. Earlier versions
-  scaled those results by a factor of one million. Numeric seconds already
-  used the correct conversion.
-- Keep the time of day when parsing string timestamps with a clock format.
-- Account for compound durations from imported weather when sampling windows.
-  These durations previously fell back to one second. Recompute affected
-  summaries. Invalid supplied durations now raise an error.
-- Add `to_daily(weather; radiation_mode=:both)` to return separate irradiance
-  and energy columns. The default retains the historical daily energy columns.
+### Scientific warning — which calculations to rerun
+
+**Check how you supplied time intervals.** In versions 0.7.0 through 0.9.1,
+two different paths could give opposite errors. For a constant 100 W/m²
+over one hour, the correct energy is **0.36 MJ/m²**. The examples below
+use `using PlantMeteo, Dates`.
+
+| How you computed the energy | Previous result (MJ/m²) | Action |
+| --- | ---: | --- |
+| `RadiationEnergy()([100.0], [Hour(1)])` | 360000 | Recompute direct calls with `Dates.TimePeriod` values such as `Hour`, `Minute` or `Second`. Results were a million times too large. |
+| `sample_weather` with an inferred one-hour `Dates.CompoundPeriod` | 0.0001 | Rebuild the sampled weather. Each such row counted as one second. |
+| `RadiationEnergy()([100.0], [3600.0])` | 0.36 | Keep results calculated with numeric seconds. |
+| `sample_weather` with an explicit `Hour(1)` or 3600 seconds | 0.36 | Keep results if the timestamps and intervals were correct. |
+
+- **Check the original timestamps first.** If `read_weather` parsed a date
+  and time from a single string column without a separate `hour_start`,
+  compare the imported hours with the source file. This issue predates 0.7.0.
+  If the clock was lost, reimport the original file
+  with a format that includes the hour and rebuild time-dependent results.
+  Columns already read as `DateTime` retained their clock.
+- **Check sampled and saved weather.** Inspect the source rows, for example
+  with `any(row -> row.duration isa Dates.CompoundPeriod, weather)`.
+  A duration can print as `1 hour` and still have this type. Both `read_weather` and
+  Open-Meteo can produce it when inferring intervals. Regenerate affected
+  `sample_weather` and `materialize_weather` windows, including durations
+  and integrals. Recheck strict calendar windows previously rejected as
+  incomplete. Recompute weighted means if relative durations changed.
+  For example, 400 W/m² for one hour followed by three hours at zero
+  gives a mean of 100 W/m². Equal weighting gave 200 W/m².
+  Also check other duration formats previously treated as one second,
+  such as the string `"01:00:00"`.
+- **Rerun simulations and calibrations that used corrected inputs.**
+  Remove any manual correction for these bugs before rerunning. There is
+  no single scale factor for all cases. With unchanged timestamps and
+  correct durations, the default `to_daily` integration needs no rerun.
+
+### Other changes
+
+- `to_daily(weather; radiation_mode=:both)` returns mean irradiance in
+  `Ri_*_f` (W/m²) and daily energy in `Ri_*_q` (MJ/m²). Use `:flux_mean`
+  for mean irradiance alone. The default `:energy_sum` keeps daily energy
+  in `Ri_*_f` for compatibility.
+- Weather sampling now rejects invalid supplied durations. Supply a duration
+  explicitly for a single timestamp. Direct integration requires one
+  duration per value.
+
+## [0.9.1]
+
+- Detect CSV delimiters when weather files start with comment lines.
+- Support CSV 1.1 and later in the 1.x series alongside CSV 0.10.
 
 ## [0.9.0]
 
@@ -184,4 +225,6 @@ directly included package source files or called unexported formatter functions
 must migrate to the public `read_weather`, `get_weather`, and
 `normalize_weather_import` APIs.
 
+[0.9.2]: https://github.com/PalmStudio/PlantMeteo.jl/compare/v0.9.1...v0.9.2
+[0.9.1]: https://github.com/PalmStudio/PlantMeteo.jl/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/PalmStudio/PlantMeteo.jl/compare/v0.8.5...v0.9.0
