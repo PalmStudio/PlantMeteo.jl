@@ -185,19 +185,20 @@ Return last sampled value.
 (::LastReducer)(vals::AbstractVector) = last(vals)
 (::LastReducer)(vals::AbstractVector, durations::AbstractVector{<:Real}) = last(vals)
 
+const _WeatherDuration = Union{Real,Dates.Week,Dates.Day,Dates.TimePeriod,Dates.CompoundPeriod}
+_reducer_seconds(d::Real) = d
+_reducer_seconds(d) = duration_seconds(d)
+
 """
     DurationSumReducer()(vals, durations)
 
 Integrate values over durations without applying any extra scaling factor.
 Durations are interpreted as seconds when given as `Real`, or converted to
-seconds when given as `Dates.TimePeriod`.
+seconds when given as fixed periods, including compound durations from weather imports.
 """
-function (::DurationSumReducer)(vals::AbstractVector{<:Real}, durations::AbstractVector{<:Real})
-    return sum(v * d for (v, d) in zip(vals, durations))
-end
-
-function (::DurationSumReducer)(vals::AbstractVector{<:Real}, durations::AbstractVector{<:Dates.TimePeriod})
-    return sum(v * Dates.toms(d) * 1.0e-3 for (v, d) in zip(vals, durations))
+function (::DurationSumReducer)(vals::AbstractVector{<:Real}, durations::AbstractVector{<:_WeatherDuration})
+    length(vals) == length(durations) || throw(DimensionMismatch("Expected one duration per value"))
+    return sum(v * _reducer_seconds(d) for (v, d) in zip(vals, durations))
 end
 
 """
@@ -217,15 +218,10 @@ Integrate flux values over durations into energy in MJ m-2.
 # Arguments
 
 - `vals::AbstractVector{<:Real}`: flux values in W m-2.
-- `durations::AbstractVector{<:Real}`: durations in seconds or in `Dates.TimePeriod` (*e.g.* `Dates.Day`, `Dates.Minute`...).
+- `durations`: durations in seconds or fixed periods such as `Dates.Hour(1)`.
 """
-function (::RadiationEnergy)(vals::AbstractVector{<:Real}, durations::AbstractVector{<:Real})
-    # W m-2 integrated over seconds -> MJ m-2
-    return sum(v * d for (v, d) in zip(vals, durations)) * 1.0e-6
-end
-
-function (::RadiationEnergy)(vals::AbstractVector{<:Real}, durations::AbstractVector{<:Dates.TimePeriod})
-    return sum(v * Dates.toms(d) * 1e3 for (v, d) in zip(vals, durations)) * 1.0e-6
+function (::RadiationEnergy)(vals::AbstractVector{<:Real}, durations::AbstractVector{<:_WeatherDuration})
+    return DurationSumReducer()(vals, durations) * 1.0e-6
 end
 
 """
@@ -357,28 +353,6 @@ prepare_weather_sampler(weather; transforms=default_sampling_transforms(), lazy:
     PreparedWeather(weather; transforms=transforms, lazy=lazy)
 
 """
-    _duration_seconds(d)
-
-Convert a duration-like value to seconds.
-
-# Arguments
-
-- `d`: a `Dates.Period`, a real value already in seconds, or another value.
-
-# Returns
-
-`Float64` seconds. Unknown types fall back to `1.0`.
-"""
-function _duration_seconds(d)
-    if d isa Dates.Period
-        return Dates.toms(d) * 1.0e-3
-    elseif d isa Real
-        return d
-    end
-    return 1.0
-end
-
-"""
     _duration_period_from_seconds(sec)
 
 Convert seconds to a `Dates.Millisecond` period used in sampled outputs.
@@ -502,7 +476,7 @@ function _build_calendar_window_cache(prepared::PreparedWeather, window::Calenda
         key = _period_key(dt, window)
         period_keys[i] = key
         push!(get!(groups, key, Int[]), i)
-        dur = hasproperty(row, :duration) ? _duration_seconds(getproperty(row, :duration)) : 1.0
+        dur = hasproperty(row, :duration) ? positive_duration_seconds(getproperty(row, :duration)) : 1.0
         duration_sums[key] = get(duration_sums, key, 0.0) + dur
     end
 
@@ -848,7 +822,7 @@ function _sample_weather_uncached(
     rows = [weather[i] for i in indices]
     current = weather[step]
     durations = [
-        hasproperty(r, :duration) ? _duration_seconds(getproperty(r, :duration)) : 1.0
+        hasproperty(r, :duration) ? positive_duration_seconds(getproperty(r, :duration)) : 1.0
         for r in rows
     ]
 

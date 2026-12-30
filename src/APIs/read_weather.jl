@@ -121,24 +121,20 @@ function _compute_date_with_fallback(data, date_format, date_formats, hour_forma
     throw(last_err)
 end
 
-function _parse_date_cell(v, date_format)
+function _parse_date_cell(v, date_format, date_type)
     v === missing && return missing
-    if v isa Dates.DateTime
-        return Dates.Date(v)
-    elseif v isa Dates.Date
-        return v
-    end
+    v isa Union{Dates.Date,Dates.DateTime} && return date_type(v)
     s = strip(string(v))
     (isempty(s) || lowercase(s) == "missing") && return missing
-    return Dates.Date(s, date_format)
+    return date_type(s, date_format)
 end
 
-function _parse_date_column(date_col, date_format)
-    out = Vector{Union{Missing,Dates.Date}}(undef, length(date_col))
-    for i in eachindex(date_col)
-        out[i] = _parse_date_cell(date_col[i], date_format)
-    end
-    return out
+function _parse_date_column(date_col, date_format; separate_hour=false)
+    # Parsing a timestamp directly as Date silently drops its clock. A separate
+    # hour_start column has its own parser and must still be combined below.
+    has_clock = any(t -> t isa Union{Dates.DatePart{'H'},Dates.DatePart{'I'}}, date_format.tokens)
+    date_type = has_clock && !separate_hour ? Dates.DateTime : Dates.Date
+    return [_parse_date_cell(value, date_format, date_type) for value in date_col]
 end
 
 function _combine_date_and_hour(date_col, hour_col, hour_format)
@@ -234,7 +230,7 @@ function compute_date(
     if !(typeof(date[1]) == Dates.DateTime || typeof(date[1]) == Dates.Date)
         # There's a "date" column but it is not a DateTime or a Date.
         date = try
-            _parse_date_column(date, date_format)
+            _parse_date_column(date, date_format; separate_hour=hasproperty(data, :hour_start))
         catch e
             error(
                 "The values in the `date` column cannot be parsed.",
@@ -309,7 +305,7 @@ function compute_duration(data, hour_format=Dates.DateFormat("HH:MM:SS"), durati
             duration = timesteps_durations(data.DateTime)
         elseif hasproperty(data, :date) && isa(data.date[1], Dates.DateTime)
             duration = timesteps_durations(data.date)
-        elseif hasproperty(data, :date) && data.date[1] == Dates.Date && hasproperty(data, :hour_start)
+        elseif hasproperty(data, :date) && data.date[1] isa Dates.Date && hasproperty(data, :hour_start)
             hour_start = parse_hour.(data.hour_start, hour_format)
             duration = timesteps_durations(data.date .+ hour_start)
         else

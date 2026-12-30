@@ -5,7 +5,7 @@ Convert a duration-like value into seconds.
 
 Accepted values are:
 - numeric values (already in seconds),
-- `Dates.Period`,
+- `Dates.Period` or `Dates.CompoundPeriod`,
 - `Dates.Time`,
 - `Dates.DateTime`,
 - strings formatted as `HH:MM[:SS]`,
@@ -23,7 +23,7 @@ function duration_seconds(x; field_name::AbstractString="duration", allow_nan::B
     elseif x isa Dates.DateTime
         t = Dates.Time(x)
         return Float64(Dates.hour(t) * 3600 + Dates.minute(t) * 60 + Dates.second(t))
-    elseif x isa Dates.Period
+    elseif x isa Union{Dates.Period,Dates.CompoundPeriod}
         return Dates.toms(x) * 1.0e-3
     end
 

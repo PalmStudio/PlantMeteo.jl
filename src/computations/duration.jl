@@ -1,5 +1,5 @@
 """
-    timesteps_durations(datetime::Dates.DateTime; verbose=true)
+    timesteps_durations(datetime::Vector{Dates.DateTime}; verbose=true)
 
 Duration in sensible units (e.g. 1 hour, or 1 day), computed as the 
 duration between a step and the previous step. The first one is unknown,
@@ -23,7 +23,11 @@ julia> timesteps_durations([Dates.DateTime(2019, 1, 1, 0), Dates.DateTime(2019, 
  1 hour
 ```
 """
-function timesteps_durations(datetime::Vector{Dates.DateTime}; verbose=true)
+function timesteps_durations(datetime::AbstractVector{<:Union{Missing,Dates.DateTime}}; verbose=true)
+    any(ismissing, datetime) && throw(ArgumentError("Cannot infer durations from missing timestamps."))
+    length(datetime) >= 2 || throw(ArgumentError(
+        "At least two timestamps are required to infer durations. Supply an explicit duration for a single row."
+    ))
     # Duration in sensible units (e.g. 1 hour, or 1 day)
     duration = [i == 1 ? Dates.canonicalize(Dates.Hour(1)) : Dates.canonicalize(datetime[i] - datetime[i-1]) for i in eachindex(datetime)]
 

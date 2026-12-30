@@ -51,6 +51,7 @@ using Documenter # for doctests
 
     @testset "weather sampling" begin
         include("test-weather_sampling.jl")
+        include("test-radiation-intervals.jl")
     end
 
     @testset "Doctests" begin
